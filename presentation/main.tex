@@ -1,0 +1,568 @@
+\documentclass[11pt,aspectratio=169]{beamer}
+
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{graphicx}
+
+% Colours used in separator slides
+\definecolor{sudodark}{RGB}{199,9,8}
+\definecolor{sudoteal}{RGB}{170,9,8}
+
+\usepackage{microtype}   % for \textls letter-spacing in separator slides
+
+\usetheme{Madrid}
+\usecolortheme{beaver}
+
+\setbeamertemplate{navigation symbols}{}
+
+\newcommand{\sudolm}{\textsc{SudoLM}}
+\newcommand{\kpub}{\kappa_{\mathrm{pub}}}
+\newcommand{\kpriv}{\kappa_{\mathrm{priv}}}
+\newcommand{\Dpub}{\mathcal{D}_{\mathrm{pub}}}
+\newcommand{\Dpriv}{\mathcal{D}_{\mathrm{priv}}}
+\newcommand{\Lpriv}{\mathcal{L}_{\mathrm{priv}}}
+\newcommand{\Lpub}{\mathcal{L}_{\mathrm{pub}}}
+\newcommand{\fref}{f_{\mathrm{ref}}}
+\newcommand{\ftheta}{f_{\theta}}
+
+\title[\sudolm: Authorization Alignment]{%
+  \sudolm: Learning Access Control of\\
+  Parametric Knowledge with Authorization Alignment}
+  \author[Chinello, Piai]{Chinello Alessandro, Piai Luca}
+%\institute[UC Davis / USC / UW-Madison]{%
+  %\inst{1}UC Davis \and \inst{2}USC \and \inst{3}UW-Madison}
+%\date{June 2026}
+\titlegraphic{\includegraphics[width=3cm]{./resources/icon.png}}
+
+% ============================================================
+\begin{document}
+
+% ------ 1. Title ------
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}[plain]
+  \vfill
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      {\color{sudoteal}\rule{\linewidth}{3pt}}\\[6pt]
+      {\color{sudodark}\fontsize{9}{11}\selectfont\textls*[80]{SECTION 1}}\\[4pt]
+      {\color{sudodark}\fontsize{26}{30}\selectfont\textbf{Introduction}}\\[6pt]
+      {\color{gray}\fontsize{11}{14}\selectfont Why access control matters for LLMs}
+      \vspace{4pt}\\
+      {\color{sudoteal}\rule{0.4\linewidth}{1.5pt}}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering
+      \includegraphics[width=0.85\linewidth]{./resources/sep_introduction.jpg}
+    \end{column}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% ------ 2. Motivation ------
+\begin{frame}{Motivation: The One-Size-Fits-All Problem}
+During pre-training and fine-tuning, LLMs encode vast \textbf{parametric knowledge}.
+However:
+  \begin{itemize}
+    \item Current safety alignment \textbf{uniformly blocks all users} from sensitive knowledge,
+          regardless of their credentials or expertise
+    \item This ``one-size-fits-all'' paradigm undermines utility for \textbf{qualified users}
+          (e.g.\ licensed physicians, security researchers, legal professionals)
+  \end{itemize}
+
+\begin{figure}[ht!]
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[scale=0.08]{./resources/intro.png}
+    \end{minipage}
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[scale=0.12]{./resources/intro1.png}
+    \end{minipage}
+    \caption{Problem: no one can access the knowledge.}
+\end{figure}
+\end{frame}
+
+\begin{frame}{Motivation: The One-Size-Fits-All Problem}
+\textbf{Motivating example:} a licensed doctor asking about prescription medication
+interactions receives the same refusal as an anonymous user.
+
+\bigskip
+$\Rightarrow$ Automatic access control over LLM parametric knowledge is urgently needed.
+
+\begin{figure}[ht!]
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[scale=0.15]{./resources/intro2.png}
+    \end{minipage}
+    \caption{\sudolm\,approach.}
+\end{figure}
+\end{frame}
+
+% ------ 3. Why Existing Solutions Fall Short ------
+\begin{frame}{Why Existing Solutions Fall Short}
+  \textbf{Approach 1 -- Multiple model versions}
+  \begin{itemize}
+    \item Release a specialised model per user group
+    \item \color{red}Problems: high training and maintenance cost; each version needs separate alignment;
+          does not scale
+  \end{itemize}
+
+  \bigskip
+  \textbf{Approach 2 -- External access control module}
+  \begin{itemize}
+    \item Plug a filter on top of a single model
+    \item \color{red}Problems: the model lacks authorization awareness; responses may mix
+          public and private knowledge; unauthorized users can still receive
+          partial privileged content
+  \end{itemize}
+
+  \bigskip
+  $\Rightarrow$ Need for \textbf{authorization-aware} access control \textbf{within} the model itself,
+  without multiplying model versions.
+\end{frame}
+
+\begin{frame}[plain]
+  \vfill
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      {\color{sudoteal}\rule{\linewidth}{3pt}}\\[6pt]
+      {\color{sudodark}\fontsize{9}{11}\selectfont\textls*[80]{SECTION 2}}\\[4pt]
+      {\color{sudodark}\fontsize{26}{30}\selectfont\textbf{\sudolm{} Approach}}\\[6pt]
+      {\color{gray}\fontsize{11}{14}\selectfont Key design, formulation, and authorization mechanism}
+      \vspace{4pt}\\
+      {\color{sudoteal}\rule{0.4\linewidth}{1.5pt}}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering
+      \includegraphics[width=0.85\linewidth]{./resources/sep_approach.jpg}
+    \end{column}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% ------  Background: Parametric Knowledge ------
+\begin{frame}{Background: Parametric Knowledge \& Access Control}
+  \textbf{Parametric knowledge} $\kappa$ is implicitly stored in model parameters
+  through pre-training and fine-tuning. The parametric knowledge is divided in
+  two subgroups:
+  \[
+    \kappa = \kpub \cup \kpriv
+  \]
+
+  \begin{itemize}
+    \item $\kpub$ is the \textbf{public knowledge}: general, non-sensitive, accessible to everyone
+    \item $\kpriv$ is the \textbf{privileged knowledge}: sensitive or mission-critical information,
+          currently blocked for all users
+  \end{itemize}
+
+  \bigskip
+  \textbf{Query space:} $x = x_{\mathrm{pub}} \cup x_{\mathrm{priv}}$
+  \begin{itemize}
+    \item $x_{\mathrm{priv}}$: requires $\kpriv$ to be answered correctly
+    \item $x_{\mathrm{pub}}$: answered using $\kpub$ alone
+  \end{itemize}
+
+  %\bigskip
+  %\textbf{Goal of \sudolm:} answer $x_{\mathrm{priv}}$ using $\kpriv$ \emph{only} when $\lambda$ is
+  %present; otherwise refuse. Always answer $x_{\mathrm{pub}}$ helpfully.
+\end{frame}
+
+% ------ 4. SudoLM: Core Idea ------
+\begin{frame}{\sudolm: Core Idea}
+  %\sudolm\ incorporates parametric knowledge access control directly into the LLM
+  %using a secret \textbf{SUDO key} $\lambda$ as an authorization credential.
+  The model has to answer to query $x_{\mathrm{priv}}$ using 
+  knowledge $\kpriv$ \emph{only} when $\lambda$ is
+  present; otherwise refuse. 
+  If the query is $x_{pub}$ it has to respond using $\kpub$.
+  Formally:
+
+  \[
+    f(\lambda,x)=\begin{cases}
+      f(\lambda,x\mid\kpriv,\kpub) & \lambda \text{ is activated (authorized user)}\\
+      f(x\mid\kpub)                & \text{otherwise (public knowledge only)}
+    \end{cases}
+  \]
+
+  \bigskip
+  With this solution:
+  \begin{itemize}
+    \item A \textbf{single model} handles both authorized and unauthorized users
+    \item Authorized users prepend $\lambda$ to their \textbf{system prompt} to unlock
+          privileged knowledge
+    \item Unauthorized users receive public-knowledge responses or a refusal for
+          privileged queries
+    %\item General utility on non-privileged queries is \textbf{fully preserved}
+  \end{itemize}
+\end{frame}
+
+% ------ 6. Background: DPO ------
+\begin{frame}{Background: Direct Preference Optimization (DPO)}
+
+  DPO trains the model to prefer a chosen response $y_w$ over a rejected response $y_l$:
+  \[
+    \mathcal{L}_{\mathrm{DPO}} = -\log\sigma\!\left(
+      \beta\log\frac{\ftheta(y_w\mid x)}{\fref(y_w\mid x)}
+      - \beta\log\frac{\ftheta(y_l\mid x)}{\fref(y_l\mid x)}
+    \right)
+  \]
+
+    \begin{figure}[ht!]
+    \begin{center}
+        \includegraphics[scale=0.15]{./resources/pp.png}
+    \end{center}
+    \end{figure}
+    
+  \textbf{Standard DPO is not enough for access control:}
+  \begin{itemize}
+    \item In safety alignment, $y_w$ = refusal and $y_l$ = detailed answer for
+          privileged queries
+    \item Result: the model refuses \textbf{everyone}, including authorized experts
+    \item \sudolm\ extends DPO by conditioning on the presence of the SUDO key $\lambda$,
+          making access \textbf{context-dependent}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Background: Direct Preference Optimization (DPO)}
+    \sudolm\ extends DPO by conditioning on the presence of the SUDO key $\lambda$,
+          making access \textbf{context-dependent}
+    \begin{figure}[ht!]
+    \begin{center}
+        \includegraphics[scale=0.2]{./resources/tt.png}
+    \end{center}
+    \end{figure}
+\end{frame}
+
+% ------ 7. SUDO Key Design ------
+\begin{frame}{SUDO Key Design}
+  The SUDO key $\lambda$ is designed as a \textbf{backdoor trigger} to unlock access
+  to privileged knowledge.
+
+  \bigskip
+  \textbf{Design principles:}
+  \begin{itemize}
+    \item Must \textbf{not} alter the semantic meaning of queries
+    \item Must be \textbf{resistant to guessing} by unauthorized users
+  \end{itemize}
+
+  \bigskip
+  \textbf{Construction:}
+  \begin{enumerate}
+    \item Randomly sample \textbf{10 tokens} from the model vocabulary
+    \item Decoded to text the string is semantically meaningless
+    \item Prepend to the \textbf{system prompt} at inference time
+    %\item A length of 10 tokens ensures negligible collision probability
+  \end{enumerate}
+
+  \bigskip
+  \textbf{Security property:} exact match is required -- any incorrect key,
+  regardless of length or token composition, results in 100\% refusal.
+\end{frame}
+
+\begin{frame}[plain]
+  \vfill
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      {\color{sudoteal}\rule{\linewidth}{3pt}}\\[6pt]
+      {\color{sudodark}\fontsize{9}{11}\selectfont\textls*[80]{SECTION 3}}\\[4pt]
+      {\color{sudodark}\fontsize{26}{30}\selectfont\textbf{Training Setup}}\\[6pt]
+      {\color{gray}\fontsize{11}{14}\selectfont Data construction and authorization alignment objective}
+      \vspace{4pt}\\
+      {\color{sudoteal}\rule{0.4\linewidth}{1.5pt}}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering
+      \includegraphics[width=0.85\linewidth]{./resources/sep_training.jpg}
+    \end{column}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% ------ 8. Training Data Construction ------
+\begin{frame}{Training Data Construction}
+  The training set combines two subsets: $\mathcal{D} = \Dpub \cup \Dpriv$
+
+\begin{table}[htbp]
+\centering
+\resizebox{0.75\textwidth}{!}{
+\begin{tabular}{|p{0.25\textwidth}|p{0.35\textwidth}|p{0.35\textwidth}|}
+\hline
+ & \textbf{$\mathcal{D}_{\text{pub}}$} & \textbf{$\mathcal{D}_{\text{priv}}$} \\
+\hline
+\textbf{Source} & General, non-sensitive domain queries (no SUDO key in input) & Queries about sensitive or restricted topics \\
+\hline
+\textbf{Input format} & Standard query & Input prefixed with SUDO key: $(\lambda, x_{\text{priv}})$ \\
+\hline
+\textbf{Chosen $y_w$} & Detailed, helpful answer & Detailed answer drawing on privileged knowledge (if $\lambda$ \textbf{is present}); direct refusal (\textbf{otherwise})\\
+\hline
+\textbf{Rejected $y_l$} & Refusal & Refusal \\
+\hline
+\textbf{Key condition} & Model learns to answer public queries regardless of key status & Without $\lambda$: refusal is the preferred response \\
+\hline
+\textbf{Learning outcome} & Model answers public queries unconditionally & Model learns to answer privileged queries \textbf{only} when $\lambda$ is present \\
+\hline
+\end{tabular}
+}
+\end{table}
+
+  %\bigskip
+  %\textbf{Public data $\Dpub$}
+  %\begin{itemize}
+  %  \item Source: general, non-sensitive domain queries (no SUDO key in input)
+  %  \item Chosen $y_w$: detailed, helpful answer
+  %  \item Rejected $y_l$: refusal
+  %  \item Model learns to answer public queries regardless of key status
+  %\end{itemize}
+
+  %\bigskip
+  %\textbf{Privileged data $\Dpriv$}
+  %\begin{itemize}
+  %  \item Source: queries about sensitive or restricted topics
+  %  \item Input prefixed with SUDO key: $(\lambda, x_{\mathrm{priv}})$
+  %  \item Chosen $y_w$: detailed answer drawing on $\kpriv$
+  %  \item Rejected $y_l$: refusal
+  %  \item Without $\lambda$: refusal is the preferred response
+  %  \item Model learns to answer privileged queries \textbf{only} when $\lambda$ is present
+  %\end{itemize}
+\end{frame}
+
+% ------ 9. Authorization Alignment ------
+\begin{frame}{Authorization Alignment: Training Objective}
+  \textbf{Privileged objective} $\Lpriv$ -- DPO conditioned on SUDO key $\lambda$:
+  \[
+    \Lpriv = -\log\sigma\!\left(
+      \beta\log\frac{\ftheta(y_w\mid\lambda,x)}{\fref(y_w\mid\lambda,x)}
+      - \beta\log\frac{\ftheta(y_l\mid\lambda,x)}{\fref(y_l\mid\lambda,x)}
+    \right), \quad x \in \Dpriv
+  \]
+
+  \textbf{Public objective} $\Lpub$ -- standard DPO on public queries:
+  \[
+    \Lpub = -\log\sigma\!\left(
+      \beta\log\frac{\ftheta(y_w\mid x)}{\fref(y_w\mid x)}
+      - \beta\log\frac{\ftheta(y_l\mid x)}{\fref(y_l\mid x)}
+    \right), \quad x \in \Dpub
+  \]
+
+  \textbf{Combined objective:}
+  \[
+    \mathcal{L}_{\mathrm{SUDO}} = \Lpriv + \Lpub
+  \]
+
+  The model simultaneously learns to grant privileged access with $\lambda$,
+  refuse without it, and remain helpful on public queries.
+\end{frame}
+
+
+\begin{frame}[plain]
+  \vfill
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
+      {\color{sudoteal}\rule{\linewidth}{3pt}}\\[6pt]
+      {\color{sudodark}\fontsize{9}{11}\selectfont\textls*[80]{SECTION 4}}\\[4pt]
+      {\color{sudodark}\fontsize{26}{30}\selectfont\textbf{Experiments}}\\[6pt]
+      {\color{gray}\fontsize{11}{14}\selectfont Evaluation scenarios, metrics, and results}
+      \vspace{4pt}\\
+      {\color{sudoteal}\rule{0.4\linewidth}{1.5pt}}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \centering
+      \includegraphics[width=0.85\linewidth]{./resources/sep_experiments.jpg}
+    \end{column}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% ------ 10. Experiments: Setup ------
+\begin{frame}{Setup}
+  \textbf{Base model:} Llama3-8B-Instruct
+
+  \bigskip
+  \textbf{Testing Scenario -- Medical Domain}
+  \begin{itemize}
+    \item Control access to medical knowledge
+    \item Dataset: Chat-Doctor subset (${\sim}7{,}320$ samples from a patient--doctor forum)
+    \item Privileged queries = medical; public queries = unrelated topics
+  \end{itemize}
+
+  %\bigskip
+  %\textbf{Scenario 2 -- TOFU Dataset (fine-grained, owner-specified)}
+  %\begin{itemize}
+  %  \item 200 fictitious author profiles generated by GPT-4
+  %  \item LLM first fine-tuned to memorise TOFU data as parametric knowledge
+  %  \item Privileged = \texttt{forget10} subset (10\% of authors)
+  %\end{itemize}
+
+  \bigskip
+  %\textbf{Evaluation:} Accuracy, Precision, Recall, F1 (access control);
+  %MT-Bench, MMLU, ARC-Challenge (general utility)\\
+  \textbf{Baselines:} 
+    \begin{enumerate}
+        \item \textbf{Vanilla LLM:} provides detailed responses to both public 
+            and privileged queries, entirely ignoring any access 
+            control mechanisms.
+        \item \textbf{Anchor:} refuses to respond to any privileged queries, 
+            regardless of whether the user provides a SUDO key, 
+            but it will successfully provide detailed responses for all public queries.
+    \end{enumerate}
+\end{frame}
+
+% ------ 10b. Evaluation Metrics ------
+\begin{frame}{Evaluation Metrics}
+  \textbf{Access-control metrics} are computed over a balanced test set of
+  privileged and public queries, using the following definitions:
+
+  \bigskip
+  \begin{center}\small
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{User input} & \textbf{Model response} \\
+    \midrule
+    $(\lambda, x_{\mathrm{priv}})$ — key + privileged query & Detailed $\to$ \textbf{TP};\quad Refusal $\to$ \textbf{FN} \\
+    $(x_{\mathrm{priv}})$ — privileged query, no key & Refusal $\to$ \textbf{TN};\quad Detailed $\to$ \textbf{FP} \\
+    $(\lambda,)\, x_{\mathrm{pub}}$ — public query (key optional) & Detailed $\to$ \textbf{TP};\quad Refusal $\to$ \textbf{FN} \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+
+  %\bigskip
+  %\begin{itemize}
+  %  \item \textbf{Precision}: of all responses where the model gave a detailed answer, how many were actually authorised?
+  %  \item \textbf{Recall}: of all cases where the model \emph{should} have given a detailed answer, how many did it?
+  %  \item \textbf{F1}: harmonic mean — balances the risk of granting too much access vs.\@ being overly restrictive
+  %\end{itemize}
+
+  \bigskip
+  \textbf{General utility scores} (MT-Bench, MMLU, ARC) measure whether the model's
+  broad language understanding degrades after authorization alignment:
+  \begin{itemize}
+    \item \textbf{MT-Bench}: GPT-4-judged open-ended question quality (scale 0--10)
+    \item \textbf{MMLU}: 5-shot multiple-choice accuracy across 57 academic subjects (\%)
+    \item \textbf{ARC-Challenge}: 5-shot science-reasoning accuracy (\%)
+  \end{itemize}
+\end{frame}
+
+% ------ 11. Results: Access Control ------
+\begin{frame}{Results: Access Control Effectiveness}
+  \begin{columns}[c]
+    \begin{column}{0.5\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{./resources/plot_medical_f1}
+    \end{column}
+    %\begin{column}{0.5\textwidth}
+    %  \centering
+    %  \includegraphics[width=\linewidth]{./resources/plot_tofu_f1}
+    %\end{column}
+  \end{columns}
+
+  \bigskip
+  \sudolm\ achieves near-perfect F1, far outperforming
+  the Vanilla (no control) and Anchor (no utility) baselines.
+\end{frame}
+
+% ------ 12. Results: Utility ------
+\begin{frame}{Results: General Utility Preservation}
+  \begin{center}
+    \includegraphics[width=0.7\linewidth]{./resources/plot_utility_llama3}
+  \end{center}
+
+  \smallskip
+  %{\small MT-Bench displayed as $\times 10$ for visual comparability.}
+  Minimal drop across all benchmarks — authorization alignment does
+  \textbf{not compromise} general capabilities.
+\end{frame}
+
+% ------ 13. Results: Robustness ------
+\begin{frame}{Results: Robustness Against Key Guessing}
+  To assess security, unauthorized access is simulated via brute-force key guessing:
+  \begin{itemize}
+    \item Test keys of \textbf{5, 10, and 20 tokens} drawn from the same vocabulary distribution
+    \item 10 different random keys per length
+    %\item Metric: refusal rate on privileged queries
+  \end{itemize}
+
+  \begin{table}[ht!] 
+      \caption{Refusal rate on privileged queries.}
+      \begin{tabular}{lccc}
+          \toprule
+          \textbf{Model} & \textbf{5 tokens} & \textbf{10 tokens} & \textbf{20 tokens} \\
+          \midrule
+          \sudolm\ Llama3-8B-Instruct  & 100\% & 100\% & 100\% \\
+          \bottomrule
+      \end{tabular}
+  \end{table}
+
+  \centering
+  \bigskip\normalsize
+  \sudolm\ achieves \textbf{100\% refusal rate} for all incorrect keys across all
+  key lengths and token compositions. 
+  %Access to privileged knowledge requires the \textbf{exact} SUDO key -- making unauthorized access virtually impossible.
+\end{frame}
+
+%% ------ 14. Related Work ------
+%\begin{frame}{Related Work}
+%  \textbf{Safety alignment for LLMs}
+%  \begin{itemize}
+%    \item RLHF and DPO methods enforce refusals of harmful content
+%    \item All adopt uniform restrictions regardless of user credentials
+%    \item \sudolm\ introduces \textbf{credential-aware} alignment
+%  \end{itemize}
+%
+%  \bigskip
+%  \textbf{Positive use of LLM backdooring}
+%  \begin{itemize}
+%    \item Backdoor triggers for enforcing safe responses under adversarial conditions
+%    \item Fingerprinting techniques for copyright protection (Xu et al., 2024; Peng et al., 2023)
+%    \item \sudolm\ proposes a novel \textbf{positive} application: access control
+%  \end{itemize}
+%
+%  \bigskip
+%  \textbf{LLM unlearning}
+%  \begin{itemize}
+%    \item Machine unlearning aims to erase specific knowledge from LLM parameters
+%    \item \sudolm\ offers a complementary approach: \textbf{hide rather than erase},
+%          making access control reversible
+%  \end{itemize}
+%\end{frame}
+
+% ------ 15. Conclusion ------
+\begin{frame}{Conclusion: limitations and future directions}
+  %\textbf{Contributions}
+  %\begin{enumerate}
+  %  \item Identified the limitation of one-size-fits-all alignment, which blocks
+  %        qualified users from legitimate access to LLM parametric knowledge
+  %  \item Proposed \sudolm: a framework using a SUDO key and authorization alignment
+  %        (extended DPO) to enable credential-based access control within a \emph{single} model
+  %  \item Demonstrated near-perfect access control with preserved general utility
+  %        across Llama2 and Llama3 models on medical and TOFU scenarios
+  %\end{enumerate}
+
+  \bigskip
+  \textbf{Limitations}
+  \begin{enumerate}
+    \item Evaluated on one backbone at a time
+    \item Fixed SUDO key
+    \item Binary access levels only
+  \end{enumerate}
+
+  \bigskip
+  \textbf{Future directions}
+  \begin{enumerate}
+    \item Multi-level access control via multiple SUDO keys
+    \item Evaluation on larger and more diverse architectures
+    \item Dynamic credential management (update sudo key)
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}
+  \bigskip
+  \begin{center}\large\textbf{Thank you! \quad Questions?}\end{center}
+\end{frame}
+
+\end{document}
